@@ -21,6 +21,11 @@ ALLOWED_CONTENT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 
 # Menus, headers, footers and forms repeat on every page and are not the article
 WEB_SKIPPED_TAGS = SKIPPED_TAGS | {"nav", "header", "footer", "aside", "form", "noscript", "svg", "button"}
+# Page furniture marked by CSS class (Wikipedia and other MediaWiki sites): edit links,
+# footnote marks like [9], the reference list and the navigation boxes at the bottom
+WEB_SKIPPED_CLASSES = frozenset(
+    {"mw-editsection", "sup.reference", "references", "reflist", "mw-references-wrap", "navbox"}
+)
 
 
 class WebPageError(Exception):
@@ -80,5 +85,7 @@ def fetch_page(url: str) -> tuple[str, bytes]:
 
 def load_web_page(html: bytes) -> list[Section]:
     """Return the article text, located as "Getting started, paragraph 4"."""
-    paragraphs = html_to_paragraphs(html.decode("utf-8", errors="replace"), WEB_SKIPPED_TAGS)
+    paragraphs = html_to_paragraphs(
+        html.decode("utf-8", errors="replace"), WEB_SKIPPED_TAGS, WEB_SKIPPED_CLASSES
+    )
     return group_paragraphs(paragraphs)

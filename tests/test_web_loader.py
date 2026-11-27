@@ -115,3 +115,14 @@ def test_web_page_text_skips_menus_and_footers() -> None:
     assert load_web_page(html) == [
         Section("Getting started\nInstall the app.", "Getting started, paragraph 1"),
     ]
+
+
+def test_wikipedia_edit_links_and_footnotes_are_removed() -> None:
+    html = (
+        '<h2>Distribuție<span class="mw-editsection">[ modificare | modificare sursă ]</span></h2>'
+        '<p>Tobey Maguire - Nick Carraway<sup class="reference">[ 9 ]</sup></p>'
+        '<ol class="references"><li>Variety, 2013</li></ol>'
+    ).encode()
+    assert load_web_page(html) == [
+        Section("Distribuție\nTobey Maguire - Nick Carraway", "Distribuție, paragraph 1"),
+    ]

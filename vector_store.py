@@ -11,13 +11,14 @@ import numpy as np
 
 from embeddings import EmbeddingProvider
 from documents import Chunk, Section, split_into_chunks
-from keyword_search import BM25Index, reciprocal_rank_fusion
+from keyword_search import KeywordSearch, reciprocal_rank_fusion
 from loaders import load_document
 from web_loader import fetch_page, load_web_page
 from youtube_loader import load_youtube
 
 INDEX_ROOT = Path("data") / "index"  # git-ignored: it contains the document text
 INDEX_VERSION = 2  # bump when the saved format changes: old indexes are rebuilt
+WEB_TEXT_VERSION = 2  # bump when web page cleaning changes: only web pages are rebuilt
 
 
 class VectorStoreError(Exception):
@@ -37,7 +38,7 @@ class VectorStore:
         self._embedder = embedder
         self._chunks: list[Chunk] = []
         self._vectors = np.empty((0, 0), dtype=np.float32)
-        self._keywords: BM25Index | None = None  # built on the first search
+        self._keywords: KeywordSearch | None = None  # built on the first search
 
     def __len__(self) -> int:
         return len(self._chunks)
@@ -89,14 +90,11 @@ class VectorStore:
         by_meaning = [int(i) for i in np.argsort(scores)[::-1]]  # all indexes, best first
 
         if self._keywords is None:  # built once, then reused for every question
-            self._keywords = BM25Index([chunk.text for chunk in self._chunks])
-        keyword_scores = self._keywords.scores(query)
-        by_words = sorted(
-            (i for i, score in enumerate(keyword_scores) if score > 0),  # only real matches
-            key=lambda i: keyword_scores[i],
-            reverse=True,
-        )
-        order = reciprocal_rank_fusion([by_meaning, by_words])
+            self._keywords = KeywordSearch(
+                [chunk.text for chunk in self._chunks], [chunk.source for chunk in self._chunks]
+            )
+        # One list by meaning, plus one list by exact words for every source
+        order = reciprocal_rank_fusion([by_meaning, *self._keywords.rankings(query)])
         position = {index: place for place, index in enumerate(order)}
 
         reserved: list[int] = []
@@ -184,7 +182,8 @@ def load_or_build_youtube_index(video_id: str, embedder: EmbeddingProvider) -> V
 def load_or_build_web_index(url: str, embedder: EmbeddingProvider) -> VectorStore:
     """Index a public web page, keyed by its content: a changed page is indexed again."""
     final_url, html = fetch_page(url)  # always downloaded, to notice changes
-    return _load_or_build(html, final_url, lambda: load_web_page(html), embedder)
+    fingerprint = f"web-text-v{WEB_TEXT_VERSION}\n".encode() + html
+    return _load_or_build(fingerprint, final_url, lambda: load_web_page(html), embedder)
 
 
 if __name__ == "__main__":

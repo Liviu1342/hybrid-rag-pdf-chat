@@ -8,11 +8,22 @@ K1 = 1.5  # how quickly repeating a word stops raising the score
 B = 0.75  # how much longer chunks are penalized (0 = not at all, 1 = fully)
 RRF_K = 60  # standard constant: keeps the first place from dominating the fusion
 WORD_PATTERN = re.compile(r"\w+")  # letters, digits and _, in any language (ă, ș, é...)
+# Small "glue" words in English and Romanian: they say nothing about the topic, and in a
+# page written in the other language they look rare, so BM25 would overvalue them
+STOP_WORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "by", "did", "do", "does", "for", "from",
+        "has", "have", "how", "in", "is", "it", "of", "on", "or", "that", "the", "this", "to",
+        "was", "were", "what", "when", "where", "which", "who", "whom", "why", "with",
+        "al", "ale", "ca", "care", "ce", "cine", "cu", "cum", "de", "din", "este", "în", "la",
+        "lui", "o", "pe", "pentru", "sau", "se", "și", "un", "una", "unde", "când",
+    }
+)
 
 
 def tokenize(text: str) -> list[str]:
-    """Split text into lowercase words: "Carey Mulligan, 2013" -> ["carey", "mulligan", "2013"]."""
-    return WORD_PATTERN.findall(text.lower())
+    """Split text into lowercase topic words: "Who played Nick?" -> ["played", "nick"]."""
+    return [word for word in WORD_PATTERN.findall(text.lower()) if word not in STOP_WORDS]
 
 
 class BM25Index:
@@ -43,6 +54,35 @@ class BM25Index:
             results.append(score)
         return results
 
+class KeywordSearch:
+    """One BM25 index per source: a word is rare or common inside its OWN source.
+
+    With one shared index, "Nick" would look common on a film page only because
+    the novel next to it says "Nick" hundreds of times.
+    """
+
+    def __init__(self, texts: list[str], sources: list[str]) -> None:
+        positions: dict[str, list[int]] = {}  # source -> positions of its texts
+        for position, source in enumerate(sources):
+            positions.setdefault(source, []).append(position)
+        self._groups = [
+            (group, BM25Index([texts[i] for i in group])) for group in positions.values()
+        ]
+
+    def rankings(self, query: str) -> list[list[int]]:
+        """One best-first list of matching positions for every source with a match."""
+        result: list[list[int]] = []
+        for group, index in self._groups:
+            scores = index.scores(query)  # scores[j] belongs to group[j]
+            matches = sorted(
+                (j for j, score in enumerate(scores) if score > 0),  # only real matches
+                key=lambda j: scores[j],
+                reverse=True,
+            )
+            if matches:
+                result.append([group[j] for j in matches])
+        return result
+    
 
 def reciprocal_rank_fusion(rankings: list[list[int]]) -> list[int]:
     """Merge several best-first lists of indexes into one, using only the positions.
