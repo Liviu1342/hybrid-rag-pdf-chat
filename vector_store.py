@@ -1,4 +1,4 @@
-"""In-memory vector store: cosine-similarity search, saved to disk as plain files."""
+"""In-memory vector store: hybrid search (meaning + keywords), saved to disk as plain files."""
 
 import hashlib
 import json
@@ -11,6 +11,7 @@ import numpy as np
 
 from embeddings import EmbeddingProvider
 from documents import Chunk, Section, split_into_chunks
+from keyword_search import BM25Index, reciprocal_rank_fusion
 from loaders import load_document
 from web_loader import fetch_page, load_web_page
 from youtube_loader import load_youtube
@@ -36,6 +37,7 @@ class VectorStore:
         self._embedder = embedder
         self._chunks: list[Chunk] = []
         self._vectors = np.empty((0, 0), dtype=np.float32)
+        self._keywords: BM25Index | None = None  # built on the first search
 
     def __len__(self) -> int:
         return len(self._chunks)
@@ -51,6 +53,7 @@ class VectorStore:
         else:
             self._vectors = np.vstack([self._vectors, new_vectors])
         self._chunks.extend(chunks)
+        self._keywords = None  # the chunks changed: rebuild on the next search
 
     @classmethod
     def combine(cls, stores: list[Self]) -> Self:
@@ -72,8 +75,9 @@ class VectorStore:
         return combined
 
     def search(self, query: str, k: int = 4, per_source: int = 0) -> list[tuple[Chunk, float]]:
-        """Return the k chunks most similar to the query, best first.
+        """Return the k best chunks for the query, best first, with their cosine scores.
 
+        Two rankings are fused: by meaning (embeddings) and by exact words (BM25).
         per_source > 0 first reserves that many of the best chunks from EVERY
         source, so one big source cannot fill all k places; the remaining
         places go to the best chunks overall.
@@ -82,7 +86,18 @@ class VectorStore:
             return []
         query_vector = _normalize(np.array(self._embedder.embed([query]), dtype=np.float32))[0]
         scores = self._vectors @ query_vector  # one cosine score per chunk
-        order = [int(i) for i in np.argsort(scores)[::-1]]  # all indexes, best first
+        by_meaning = [int(i) for i in np.argsort(scores)[::-1]]  # all indexes, best first
+
+        if self._keywords is None:  # built once, then reused for every question
+            self._keywords = BM25Index([chunk.text for chunk in self._chunks])
+        keyword_scores = self._keywords.scores(query)
+        by_words = sorted(
+            (i for i, score in enumerate(keyword_scores) if score > 0),  # only real matches
+            key=lambda i: keyword_scores[i],
+            reverse=True,
+        )
+        order = reciprocal_rank_fusion([by_meaning, by_words])
+        position = {index: place for place, index in enumerate(order)}
 
         reserved: list[int] = []
         taken: dict[str, int] = {}  # how many chunks each source already has
@@ -95,7 +110,7 @@ class VectorStore:
 
         reserved_set = set(reserved)  # fast "is it already picked?" checks
         rest = [i for i in order if i not in reserved_set]
-        best = sorted(reserved + rest[: k - len(reserved)], key=lambda i: scores[i], reverse=True)
+        best = sorted(reserved + rest[: k - len(reserved)], key=lambda i: position[i])
         return [(self._chunks[i], float(scores[i])) for i in best]
 
     def save(self, folder: Path) -> None:

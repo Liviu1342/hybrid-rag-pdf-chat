@@ -54,7 +54,7 @@ def test_combined_store_searches_every_source(store: VectorStore) -> None:
     combined = VectorStore.combine([store, other])
 
     assert len(combined) == 4
-    best, _score = combined.search("refund of shipping", k=1)[0]  # only the deck has both words
+    best, _score = combined.search("refunds for shipping", k=1)[0]  # only the deck has both words
     assert (best.source, best.location) == ("deck.pptx", "slide 2")
 
 
@@ -92,3 +92,16 @@ def test_changing_the_embedding_model_builds_a_new_index(
     load_or_build_index(notes, OtherEmbedder())  # used to raise VectorStoreError
 
     assert len(list((tmp_path / "index").iterdir())) == 2  # one index per model
+
+
+def test_hybrid_search_finds_exact_words_the_embedder_misses() -> None:
+    store = VectorStore(FakeEmbedder())
+    store.add(
+        [
+            Chunk(text="Refunds: refunds take 30 days.", location="page 1", source="shop.pdf"),
+            Chunk(text="Order 4711: refund of shipping costs.", location="page 9", source="shop.pdf"),
+        ]
+    )
+    # The fake embedder only "understands" refund/shipping: by meaning alone, page 1 wins
+    best, _score = store.search("refund for order 4711", k=1)[0]
+    assert best.location == "page 9"  # the exact words "order 4711" lift it to first place
