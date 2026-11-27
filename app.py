@@ -22,6 +22,7 @@ from rag_engine import NOT_FOUND, answer_question, rewrite_question
 from subtitle_loader import location_to_seconds
 from vector_store import (
     VectorStore,
+    VectorStoreError,
     load_or_build_index,
     load_or_build_web_index,
     load_or_build_youtube_index,
@@ -131,7 +132,9 @@ if st.session_state.get("source_names") != names:
         try:
             with st.spinner(f"Indexing {name} (only the first time, may take a minute)..."):
                 store = index_source(source, embedder)
-        except (EmbeddingError, UnsupportedFileError, TranscriptError, WebPageError) as error:
+        except (
+            EmbeddingError, UnsupportedFileError, TranscriptError, WebPageError, VectorStoreError
+        ) as error:
             st.warning(f"Skipped {name}: {error}")  # one bad source must not block the others
             continue
         if len(store) == 0:
@@ -173,9 +176,14 @@ if question := st.chat_input("Ask something about the document"):
             history = [(m["role"], m["content"]) for m in st.session_state["messages"][:-1]]
             with st.spinner("Understanding the question..."):
                 search_query = rewrite_question(question, history, provider)
-            # With several sources, 4 excerpts could all come from one of them
-            k = 4 if len(st.session_state["ready"]) == 1 else 6
-            stream, found = answer_question(search_query, st.session_state["store"], provider, k=k)
+            # With several sources, 4 excerpts could all come from one of them:
+            # use 6, and reserve a fair share for every source (3 each for 2 sources)
+            source_count = len(st.session_state["ready"])
+            k = 4 if source_count == 1 else 6
+            per_source = 0 if source_count == 1 else max(1, k // source_count)
+            stream, found = answer_question(
+                search_query, st.session_state["store"], provider, k=k, per_source=per_source
+            )
             answer = str(st.write_stream(stream))  # shows the text as it arrives
         except (LLMError, EmbeddingError) as error:
             st.error(str(error))

@@ -52,10 +52,10 @@ def build_user_prompt(question: str, chunks: list[Chunk]) -> str:
 
 
 def answer_question(
-    question: str, store: VectorStore, provider: LLMProvider, k: int = 4
+    question: str, store: VectorStore, provider: LLMProvider, k: int = 4, per_source: int = 0
 ) -> tuple[Iterator[str], list[Chunk]]:
     """Retrieve the k best chunks; return the streamed answer and its sources."""
-    chunks = [chunk for chunk, _score in store.search(question, k=k)]
+    chunks = [chunk for chunk, _score in store.search(question, k=k, per_source=per_source)]
     user_prompt = build_user_prompt(question, chunks)
     return provider.stream(SYSTEM_PROMPT, user_prompt), chunks
 

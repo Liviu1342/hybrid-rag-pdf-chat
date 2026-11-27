@@ -71,13 +71,31 @@ class VectorStore:
             combined._chunks = [chunk for store in filled for chunk in store._chunks]
         return combined
 
-    def search(self, query: str, k: int = 4) -> list[tuple[Chunk, float]]:
-        """Return the k chunks most similar to the query, best first."""
+    def search(self, query: str, k: int = 4, per_source: int = 0) -> list[tuple[Chunk, float]]:
+        """Return the k chunks most similar to the query, best first.
+
+        per_source > 0 first reserves that many of the best chunks from EVERY
+        source, so one big source cannot fill all k places; the remaining
+        places go to the best chunks overall.
+        """
         if len(self._chunks) == 0:
             return []
         query_vector = _normalize(np.array(self._embedder.embed([query]), dtype=np.float32))[0]
         scores = self._vectors @ query_vector  # one cosine score per chunk
-        best = np.argsort(scores)[::-1][:k]  # indexes of the highest scores
+        order = [int(i) for i in np.argsort(scores)[::-1]]  # all indexes, best first
+
+        reserved: list[int] = []
+        taken: dict[str, int] = {}  # how many chunks each source already has
+        for i in order:
+            source = self._chunks[i].source
+            if taken.get(source, 0) < per_source:
+                reserved.append(i)
+                taken[source] = taken.get(source, 0) + 1
+        reserved = reserved[:k]  # more sources than places: keep the best ones
+
+        reserved_set = set(reserved)  # fast "is it already picked?" checks
+        rest = [i for i in order if i not in reserved_set]
+        best = sorted(reserved + rest[: k - len(reserved)], key=lambda i: scores[i], reverse=True)
         return [(self._chunks[i], float(scores[i])) for i in best]
 
     def save(self, folder: Path) -> None:
@@ -118,7 +136,9 @@ def _load_or_build(
     get_sections is only called when there is no saved index, so a cached
     PDF is not parsed again and a cached video is not downloaded again.
     """
-    content_hash = hashlib.sha256(fingerprint).hexdigest()[:16]
+    # The model is part of the key: another model needs its own vectors, not an error
+    key = embedder.model_name.encode() + b"\n" + fingerprint
+    content_hash = hashlib.sha256(key).hexdigest()[:16]
     index_folder = INDEX_ROOT / f"v{INDEX_VERSION}-{content_hash}"
     if index_folder.exists():
         return VectorStore.load(index_folder, embedder)

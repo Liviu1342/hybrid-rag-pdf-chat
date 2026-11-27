@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
+import vector_store
 from conftest import FakeEmbedder
 from documents import Chunk
-from vector_store import VectorStore, VectorStoreError
+from vector_store import VectorStore, VectorStoreError, load_or_build_index
 
 
 def test_search_returns_the_most_similar_chunk_first(store: VectorStore) -> None:
@@ -63,3 +64,31 @@ def test_combining_stores_from_different_models_is_refused(store: VectorStore) -
 
     with pytest.raises(VectorStoreError, match="same embedding model"):
         VectorStore.combine([store, VectorStore(OtherEmbedder())])
+
+
+def test_search_reserves_places_for_every_source(store: VectorStore) -> None:
+    other = VectorStore(FakeEmbedder())
+    other.add([Chunk(text="Shipping news.", location="slide 1", source="deck.pptx")])
+    combined = VectorStore.combine([store, other])
+
+    without = [chunk.source for chunk, _ in combined.search("refund", k=2)]
+    with_reserve = [chunk.source for chunk, _ in combined.search("refund", k=2, per_source=1)]
+
+    assert without == ["shop.pdf", "shop.pdf"]  # the big source takes every place
+    assert sorted(with_reserve) == ["deck.pptx", "shop.pdf"]  # each source gets one
+
+
+def test_changing_the_embedding_model_builds_a_new_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vector_store, "INDEX_ROOT", tmp_path / "index")
+    notes = tmp_path / "notes.txt"
+    notes.write_text("Refunds take 30 days.", encoding="utf-8")
+
+    class OtherEmbedder(FakeEmbedder):
+        model_name = "other-model"
+
+    load_or_build_index(notes, FakeEmbedder())
+    load_or_build_index(notes, OtherEmbedder())  # used to raise VectorStoreError
+
+    assert len(list((tmp_path / "index").iterdir())) == 2  # one index per model
