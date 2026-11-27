@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from documents import Chunk
 from embeddings import EmbeddingError, OllamaEmbeddings
 from loaders import SUPPORTED_EXTENSIONS, UnsupportedFileError
+from markdown_text import escape_markdown
 from providers import (
     AnthropicProvider,
     BedrockProvider,
@@ -72,15 +73,17 @@ def show_sources(sources: list[Chunk]) -> None:
         return
     with st.expander("📚 Sources from the document"):
         for chunk in sources:
+            # Document text is shown literally: "[*]" or "$5" must not turn into formatting
+            location = escape_markdown(chunk.location)
             if chunk.source.startswith("https://youtu.be/"):
                 # A link that opens the video at the cited minute
                 seconds = location_to_seconds(chunk.location)
-                st.markdown(f"**[▶️ {chunk.location}]({chunk.source}?t={seconds})** · {chunk.source}")
+                st.markdown(f"**[▶️ {location}]({chunk.source}?t={seconds})** · {chunk.source}")
             elif chunk.source.startswith(("http://", "https://")):
-                st.markdown(f"**{chunk.location}** · [{chunk.source}]({chunk.source})")
+                st.markdown(f"**{location}** · [{chunk.source}]({chunk.source})")
             else:
-                st.markdown(f"**{chunk.source}** · {chunk.location}")
-            st.caption(chunk.text)
+                st.markdown(f"**{escape_markdown(chunk.source)}** · {location}")
+            st.caption(escape_markdown(chunk.text))
 
 
 def index_source(source: UploadedFile | str, embedder: OllamaEmbeddings) -> VectorStore:
